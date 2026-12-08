@@ -3,7 +3,6 @@ name: Build TCL Channel Editor
 
 on:
   workflow_dispatch:
-  push:
 
 jobs:
   build:
@@ -19,14 +18,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android build tools
+      - name: Configure Android SDK
         shell: bash
         run: |
-          sdkmanager --licenses < <(yes)
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          set -e
+
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
+          echo "Android SDK: $SDK"
+
+          MANAGER=$(find "$SDK/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$MANAGER" ]; then
+            echo "ERROR: Android SDK Manager not found."
+            exit 1
+          fi
+
+          echo "SDK Manager: $MANAGER"
+
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+          yes | "$MANAGER" --sdk_root="$SDK" --licenses
+
+          "$MANAGER" --sdk_root="$SDK" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Build and sign APK
         shell: bash
@@ -39,12 +57,14 @@ jobs:
           mkdir -p build/classes build/dex
 
           echo "Compiling Java source..."
+
           javac -source 8 -target 8 \
             -classpath "$J" \
             -d build/classes \
             src/MainActivity.java
 
           echo "Creating DEX file..."
+
           "$B/d8" \
             --lib "$J" \
             --min-api 23 \
@@ -52,6 +72,7 @@ jobs:
             $(find build/classes -name '*.class')
 
           echo "Packaging APK..."
+
           "$B/aapt" package -f \
             -M AndroidManifest.xml \
             -S res \
@@ -61,11 +82,13 @@ jobs:
           (cd build/dex && zip -j ../unsigned.apk classes.dex)
 
           echo "Aligning APK..."
+
           "$B/zipalign" -f 4 \
             build/unsigned.apk \
             build/aligned.apk
 
           echo "Creating signing key..."
+
           keytool -genkeypair \
             -keystore build/test.jks \
             -storepass android \
@@ -74,9 +97,10 @@ jobs:
             -keyalg RSA \
             -keysize 2048 \
             -validity 10000 \
-            -dname 'CN=TCL Channel Editor Test'
+            -dname "CN=TCL Channel Editor Test"
 
           echo "Signing APK..."
+
           "$B/apksigner" sign \
             --ks build/test.jks \
             --ks-pass pass:android \
@@ -85,10 +109,12 @@ jobs:
             build/aligned.apk
 
           echo "Verifying APK..."
+
           "$B/apksigner" verify --verbose \
             TCL-Channel-Editor-v1.0.apk
 
           echo "APK build completed successfully!"
+
           ls -lh TCL-Channel-Editor-v1.0.apk
 
       - name: Upload completed APK
@@ -96,5 +122,5 @@ jobs:
         with:
           name: TCL-Channel-Editor-v1.0
           path: TCL-Channel-Editor-v1.0.apk
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
